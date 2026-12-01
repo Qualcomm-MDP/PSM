@@ -242,6 +242,7 @@ def test_texturing_downloads_each_photo_once_in_parallel(monkeypatch):
     out = tex_projection.apply_textures(
         mesh, data, bbox, remove_obs=False, reporter=_Quiet(), photo_mask=photo_mask
     )
+    assert isinstance(out, type(mesh))  # one textured surface, not a Scene overlay
     # which atlas texels hold photo texture: the atlas's size; the grey strip is not
     out = _textured_mesh(out)
     atlas = np.asarray(out.visual.material.baseColorTexture)
@@ -256,7 +257,7 @@ def test_texturing_downloads_each_photo_once_in_parallel(monkeypatch):
 
 
 def _textured_mesh(out):
-    """The photo-textured mesh of apply_textures' result (a scene since the confidence overlay)."""
+    """The photo-textured mesh returned by apply_textures."""
     if not hasattr(out, "geometry"):
         return out
     return next(

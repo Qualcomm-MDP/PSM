@@ -260,13 +260,13 @@
         <div class="stage-placeholder" id="stagePlaceholder" hidden>Preview is open in a larger window</div>
         <div class="stage-tools" id="stageTools">
           <label class="btn conf-toggle" id="textureMode" for="textureModeInput" hidden
-            title="ON (RGBA): blend textures by their alpha (confidence) channel. OFF (RGB): ignore alpha and draw textures fully opaque.">
+            title="ON: show high confidence in green, lower confidence in orange, and untextured mesh in red. OFF: show texture colours.">
             <span>Confidence labels</span>
             <span class="switch">
-              <input id="textureModeInput" type="checkbox" role="switch" checked>
+              <input id="textureModeInput" type="checkbox" role="switch">
               <span class="track"></span><span class="knob"></span>
             </span>
-            <span class="conf-state" id="textureModeState">ON</span>
+            <span class="conf-state" id="textureModeState">OFF</span>
           </label>
           <button class="btn" id="showCameras" type="button" aria-pressed="false" hidden
             title="The photos' camera positions: green aligned, orange Mapillary computed, red raw GPS">Cameras</button>

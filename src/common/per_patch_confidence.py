@@ -1,27 +1,34 @@
-"""Per-texel confidence of the photo texture, stored as its alpha (texturing.blend, and
-texturing.tex_projection's "best" mode): a texel seen square-on, close and unobstructed is
-opaque; a poorly seen one lets the plain base mesh show through."""
+"""Per-texel confidence of the photo texture, stored as its alpha.
+
+Confidence describes usable texture evidence, not camera distance: a texel is strong when it
+is seen front-on, unobstructed, and the source image resolves it adequately for the atlas.
+"""
 
 import numpy as np
 
 OPAQUE, SEE_THROUGH = 255, 200
+HIGH_CONFIDENCE = 0.40
+SOURCE_PIXELS_PER_TEXEL = 1.5
 
 
-def clip_confidence_score(confidence_raw, threshold=0.4, sharpen=1):
-    """Alpha (uint8) from a confidence in [0, 1]: OPAQUE above threshold, else SEE_THROUGH.
-    confidence_raw may already be raised to the power sharpen (blend's view weights are), so it
-    is compared with threshold ** sharpen."""
-    confidence = np.asarray(confidence_raw * 255, dtype=np.float64)
-    return np.where(confidence > threshold**sharpen, OPAQUE, SEE_THROUGH).astype(
-        np.uint8
-    )
+def resolution_adequacy(source_px_per_m, atlas_texel_m):
+    """0--1 adequacy of source resolution for an atlas texel.
+
+    Once the image supplies SOURCE_PIXELS_PER_TEXEL source pixels per output texel, extra
+    closeness brings no confidence benefit. This prevents a sharp, front-on distant photo from
+    being marked low confidence merely because another camera happened to be closer.
+    """
+    source_px_per_texel = np.asarray(source_px_per_m, dtype=np.float64) * atlas_texel_m
+    return np.clip(source_px_per_texel / SOURCE_PIXELS_PER_TEXEL, 0.0, 1.0)
 
 
-def confidence_score(distance, cos, clear, average=True):
-    """Alpha of a photo patch: cos(view angle) x unobstructed share / (1 + distance / 15 m), the
-    same terms as blend's view weight, unsharpened. average: use the patch's mean distance."""
-    if average:
-        distance = np.mean(distance)
-    distance_confidence = 1.0 / (1.0 + distance / 15.0)
-    confidence = cos * clear * distance_confidence
+def clip_confidence_score(confidence_raw, threshold=HIGH_CONFIDENCE):
+    """Encode normalized confidence in [0, 1] as a high or lower confidence label."""
+    confidence = np.asarray(confidence_raw, dtype=np.float64)
+    return np.where(confidence >= threshold, OPAQUE, SEE_THROUGH).astype(np.uint8)
+
+
+def confidence_score(cos, clear, source_px_per_m, atlas_texel_m):
+    """Label one photo patch from frontality, unobstructed share, and source resolution."""
+    confidence = cos * clear * resolution_adequacy(source_px_per_m, atlas_texel_m)
     return clip_confidence_score(confidence)

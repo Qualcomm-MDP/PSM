@@ -2,12 +2,14 @@
 texture confidence."""
 
 import numpy as np
+import pytest
 
 from common.per_patch_confidence import (
     OPAQUE,
     SEE_THROUGH,
     clip_confidence_score,
     confidence_score,
+    resolution_adequacy,
 )
 from mesh_builder.extrude import extrude_buildings
 from tests.test_terrain import BBOX
@@ -61,15 +63,14 @@ def test_outlines_that_cannot_be_built_are_skipped_not_crashed_on():
     assert len(mesh.faces) == len(single.faces)  # only the good building
 
 
-def test_confidence_is_compared_with_the_threshold_in_the_same_units():
-    # 0.5 and 0.3 against the 0.4 threshold (blend sharpens both sides by the same power)
+def test_confidence_uses_normalized_quality_and_resolution_adequacy():
+    # 0.5 and 0.3 against the normalized 0.4 high-confidence threshold.
     raw = np.array([0.5, 0.3, 0.0])
     assert list(clip_confidence_score(raw)) == [OPAQUE, SEE_THROUGH, SEE_THROUGH]
-    assert list(clip_confidence_score(raw**8, sharpen=8)) == [
-        OPAQUE,
-        SEE_THROUGH,
-        SEE_THROUGH,
-    ]
-    # a square-on, clear, close patch is opaque; an oblique, far one is not
-    assert confidence_score(np.array([3.0]), 1.0, 1.0) == OPAQUE
-    assert confidence_score(np.array([40.0]), 0.5, 1.0) == SEE_THROUGH
+    # 15 source pixels/m supplies 1.5 pixels per 10 cm atlas texel: fully adequate.
+    assert resolution_adequacy(15.0, 0.1) == 1.0
+    assert resolution_adequacy(3.0, 0.1) == pytest.approx(0.2)
+    # A front-on clear image scores highly when adequately resolved, regardless of distance.
+    assert confidence_score(1.0, 1.0, 20.0, 0.1) == OPAQUE
+    assert confidence_score(0.3, 1.0, 20.0, 0.1) == SEE_THROUGH
+    assert confidence_score(1.0, 1.0, 3.0, 0.1) == SEE_THROUGH

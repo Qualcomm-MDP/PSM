@@ -232,7 +232,7 @@ def apply_textures(
     texture_mode: str = "blend",
     photo_mask: dict | None = None,
     sky_only: bool = False,
-) -> trimesh.Scene:
+) -> trimesh.Trimesh:
     """Project street photos onto the mesh.
 
     texture_mode "blend" (default) bakes every wall from all the photos that see it
@@ -309,15 +309,12 @@ def _apply_textures(
     texture_mode: str = "blend",
     photo_mask: dict | None = None,
     sky_only: bool = False,
-) -> trimesh.Scene:
+) -> trimesh.Trimesh:
     # sky only: masked, never painted over (inpainting sky into a facade photo makes nothing)
     fill_obstructions = fill_obstructions and not sky_only
     center_lon = (bbox.min_lon + bbox.max_lon) / 2
     center_lat = (bbox.min_lat + bbox.max_lat) / 2
     transformer = _get_utm_transformer(center_lon, center_lat)
-    scene = trimesh.Scene()
-    scene.add_geometry(mesh)
-
     candidates = [
         (k, v)
         for k, v in mapillary_data.items()
@@ -331,7 +328,7 @@ def _apply_textures(
     ]
     if not candidates and aerial is None:
         reporter.info("  No images with valid metadata, skipping texturing.")
-        return scene
+        return mesh
 
     saved: list[dict] = []
     if image_dir is not None:
@@ -565,7 +562,7 @@ def _apply_textures(
 
     if not cam_data and aerial is None:
         reporter.info("  All image downloads failed, skipping texturing.")
-        return scene
+        return mesh
 
     verts = mesh.vertices
     faces = mesh.faces
@@ -701,9 +698,10 @@ def _apply_textures(
             S = np.array([[ds, 0, s_min], [0, -dt, t_max], [0, 0, 1]], dtype=np.float64)
             H_atlas = H @ S
 
-            confidence = confidence_score(
-                depths, 1, score
-            )  # in this case the cos and clear are being captured by score, and if we multiple them, we will be multiplying score by 1 so it's ok hopefully for now
+            # The best-mode atlas is evaluated against the same 10 cm target
+            # texel scale as blended wall textures. It is no longer penalised
+            # simply for distance from the camera.
+            confidence = confidence_score(score, 1, px_per_m, 0.1)
 
             patch_bgr = cv2.warpPerspective(
                 loaded_img,
@@ -811,56 +809,21 @@ def _apply_textures(
             new_uvs[fi * 3 + j] = [np.clip(u, 0, 1), np.clip(v, 0, 1)]
 
     tex_pil = Image.fromarray(atlas)
-    # 1. Base mesh: fully opaque
-    base_mesh = trimesh.Trimesh(vertices=new_verts, faces=new_faces, process=False)
-
-    base_mat = visual.material.PBRMaterial(
-        baseColorFactor=[255, 255, 255, 255], alphaMode="OPAQUE", doubleSided=True
+    # Keep the categorical confidence in the texture alpha, but draw the atlas as
+    # one opaque mesh.  The web viewer recognises this material name and turns
+    # alpha 255/200 into the green/orange/red confidence labels when requested.
+    textured_mesh = trimesh.Trimesh(vertices=new_verts, faces=new_faces, process=False)
+    textured_mat = visual.material.PBRMaterial(
+        name="texture_confidence",
+        baseColorTexture=tex_pil,
+        doubleSided=True,
+        alphaMode="OPAQUE",
     )
-
-    base_mesh.visual = visual.TextureVisuals(uv=new_uvs, material=base_mat)
-
-    # 2. Overlay mesh: confidence-based transparency
-    overlay_mesh = trimesh.Trimesh(
-        vertices=new_verts.copy(), faces=new_faces, process=False
+    textured_mesh.visual = visual.TextureVisuals(
+        uv=new_uvs, material=textured_mat, image=tex_pil
     )
-
-    # Move overlay slightly outward
-    # Calculate vertex normals
-    normals = overlay_mesh.vertex_normals
-
-    # Group vertices that occupy the same position
-    rounded = np.round(overlay_mesh.vertices, decimals=6)
-    unique_positions, inverse = np.unique(rounded, axis=0, return_inverse=True)
-
-    # Average normals for vertices at the same position
-    averaged_normals = np.zeros((len(unique_positions), 3))
-    np.add.at(averaged_normals, inverse, normals)
-
-    # Normalize the averaged normals
-    lengths = np.linalg.norm(averaged_normals, axis=1, keepdims=True)
-    averaged_normals /= np.maximum(lengths, 1e-8)
-
-    # Apply the same displacement to coincident vertices
-    offset = 0.05
-    overlay_mesh.vertices += averaged_normals[inverse] * offset
-
-    overlay_mat = visual.material.PBRMaterial(
-        baseColorTexture=tex_pil, doubleSided=True, alphaMode="BLEND"
-    )
-
-    overlay_mesh.visual = visual.TextureVisuals(
-        uv=new_uvs, material=overlay_mat, image=tex_pil
-    )
-
-    scene.add_geometry(base_mesh)
-    scene.add_geometry(overlay_mesh)
-
-    # new_mesh = trimesh.Trimesh(vertices=new_verts, faces=new_faces, process=False)
-    # mat = visual.material.PBRMaterial(baseColorTexture=tex_pil, doubleSided=True)
-    # new_mesh.visual = visual.TextureVisuals(uv=new_uvs, material=mat, image=tex_pil)
     reporter.info(f"  Atlas: {ATLAS_W}x{atlas_h} px, {len(patch_records)} face patches")
-    return scene
+    return textured_mesh
 
 
 def tex_projection(value, state: PipelineState):
@@ -871,7 +834,7 @@ def tex_projection(value, state: PipelineState):
             json.dump(mapillary_data, f, indent=2)
     bbox = state.require_metadata("bbox")
     photo_mask: dict = {}
-    scene = apply_textures(
+    textured_mesh = apply_textures(
         value,
         mapillary_data,
         bbox,
@@ -892,4 +855,4 @@ def tex_projection(value, state: PipelineState):
     if "mask" in photo_mask:  # saved next to the .glb by the export
         state.set_metadata("texture_photo_mask", photo_mask["mask"])
     state.require_metadata("progress_monitor").next()
-    return scene
+    return textured_mesh

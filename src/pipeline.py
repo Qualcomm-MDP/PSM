@@ -36,17 +36,16 @@ def export_mesh(value, state):
     transformer = _get_utm_transformer(center_lon, center_lat)
     ox, oy = transformer.transform(center_lon, center_lat)
 
-    if isinstance(
-        value, trimesh.Trimesh
-    ):  # one building mesh: named so viewers and the evaluation find it
-        mesh, value = value, trimesh.Scene()
-        value.add_geometry(mesh, node_name="buildings", geom_name="buildings")
-
-    building_parts: list[trimesh.Trimesh] = [
-        geometry
-        for geometry in value.geometry.values()
-        if isinstance(geometry, trimesh.Trimesh)
-    ]
+    # Texturing produces one building Trimesh. Keep it as such through the
+    # pipeline; a Scene is only needed at export time when terrain is present.
+    if isinstance(value, trimesh.Trimesh):
+        building_parts = [value]
+    else:  # compatibility with older saved/intermediate pipeline values
+        building_parts = [
+            geometry
+            for geometry in value.geometry.values()
+            if isinstance(geometry, trimesh.Trimesh)
+        ]
 
     for p in building_parts:
         p.vertices -= np.array([ox, oy, 0.0])
@@ -74,12 +73,17 @@ def export_mesh(value, state):
         p.apply_translation(-center)
         p.apply_transform(rotation)
 
+    export_value = value
     if ground is not None:
-        value.add_geometry(
-            ground,
-            node_name="terrain",
-            geom_name="terrain",
-        )
+        # A GLB with terrain legitimately needs two geometries, but do not make
+        # the pipeline's textured building mesh itself a Scene.
+        export_value = trimesh.Scene()
+        if isinstance(value, trimesh.Trimesh):
+            export_value.add_geometry(value, node_name="buildings", geom_name="buildings")
+        else:
+            for name, geometry in value.geometry.items():
+                export_value.add_geometry(geometry, node_name=name, geom_name=name)
+        export_value.add_geometry(ground, node_name="terrain", geom_name="terrain")
 
     # The CLI may pass a callable that asks the user (e.g. a save dialog).
     path = state.get_metadata("output_path", None)
@@ -88,7 +92,7 @@ def export_mesh(value, state):
         path = ask() if ask else None
     if path is not None:
         state.set_metadata("output_path", path)  # the chosen file, for later stages
-        export_to_glb(value, path)
+        export_to_glb(export_value, path)
         get_reporter(state).info(f"Saved mesh to {path}")
         # which atlas texels hold photo texture (texturing), for the texture evaluation
         photo_mask = state.get_metadata("texture_photo_mask", None)
