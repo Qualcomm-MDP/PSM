@@ -79,7 +79,9 @@ def export_mesh(value, state):
         # the pipeline's textured building mesh itself a Scene.
         export_value = trimesh.Scene()
         if isinstance(value, trimesh.Trimesh):
-            export_value.add_geometry(value, node_name="buildings", geom_name="buildings")
+            export_value.add_geometry(
+                value, node_name="buildings", geom_name="buildings"
+            )
         else:
             for name, geometry in value.geometry.items():
                 export_value.add_geometry(geometry, node_name=name, geom_name=name)
