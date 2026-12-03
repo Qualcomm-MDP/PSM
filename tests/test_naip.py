@@ -97,7 +97,7 @@ def test_ground_has_the_roof_painted_out(mesh):
 
 
 def _textured_mesh(out):
-    """The photo-textured mesh of apply_textures' result (a scene since the confidence overlay)."""
+    """The photo-textured mesh returned by apply_textures."""
     if not hasattr(out, "geometry"):
         return out
     return next(

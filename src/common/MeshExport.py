@@ -3,11 +3,11 @@ from pathlib import Path
 import trimesh
 
 
-def export_to_glb(mesh: trimesh.Scene, output_path: str) -> None:
-    """Export a trimesh Scene to GLB format.
+def export_to_glb(mesh: trimesh.Trimesh | trimesh.Scene, output_path: str) -> None:
+    """Export a trimesh mesh or scene to GLB format.
 
     Args:
-        mesh: The trimesh Scene to export.
+        mesh: The trimesh geometry to export.
         output_path: Path for the output .glb file.
     """
     # Ensure output directory exists

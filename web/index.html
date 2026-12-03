@@ -198,6 +198,16 @@
         <p class="opt-note" id="naipNote" role="status" hidden>
           This area looks outside the continental US, which NAIP covers, so the ground and roofs would stay untextured.
         </p>
+        <div class="opt-row stacked">
+          <div class="text">
+            <strong id="heightsLabel">Building heights</strong>
+            <span id="heightsHint">USGS LiDAR measures each building from airborne laser scans and covers the US only. Outside the US, and for buildings the scans miss, the OpenStreetMap height is used.</span>
+          </div>
+          <div class="segmented" role="group" aria-labelledby="heightsLabel" aria-describedby="heightsHint" id="heights">
+            <button type="button" aria-pressed="true" data-v="osm">OpenStreetMap (default)</button>
+            <button type="button" aria-pressed="false" data-v="lidar">USGS LiDAR · US only</button>
+          </div>
+        </div>
         <div class="opt-row">
           <div class="text">
             <strong id="profileLabel">Profile this run</strong>
@@ -250,13 +260,13 @@
         <div class="stage-placeholder" id="stagePlaceholder" hidden>Preview is open in a larger window</div>
         <div class="stage-tools" id="stageTools">
           <label class="btn conf-toggle" id="textureMode" for="textureModeInput" hidden
-            title="ON (RGBA): blend textures by their alpha (confidence) channel. OFF (RGB): ignore alpha and draw textures fully opaque.">
+            title="ON: show high confidence in green, lower confidence in orange, and untextured mesh in red. OFF: show texture colours.">
             <span>Confidence labels</span>
             <span class="switch">
-              <input id="textureModeInput" type="checkbox" role="switch" checked>
+              <input id="textureModeInput" type="checkbox" role="switch">
               <span class="track"></span><span class="knob"></span>
             </span>
-            <span class="conf-state" id="textureModeState">ON</span>
+            <span class="conf-state" id="textureModeState">OFF</span>
           </label>
           <button class="btn" id="showCameras" type="button" aria-pressed="false" hidden
             title="The photos' camera positions: green aligned, orange Mapillary computed, red raw GPS">Cameras</button>

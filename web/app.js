@@ -401,6 +401,9 @@ function segmented(id, onChange) {
 }
 let device = "auto";
 segmented("device", (v) => (device = v));
+// Building heights: "osm" (the default, works anywhere) or "lidar" (USGS 3DEP, US only)
+let heights = "osm";
+segmented("heights", (v) => (heights = v));
 
 // Aerial photos are draped on the terrain, so turning them on turns Terrain on
 // and locks it; turning them off restores whatever Terrain was set to before.
@@ -487,6 +490,7 @@ function disposeModel(obj) {
     const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
     for (const m of mats) {
       for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+      m.userData.confidence?.labelMap?.dispose();
       m.dispose();
     }
   });
@@ -647,55 +651,131 @@ $("captureForm").addEventListener("submit", async (e) => {
   }
 });
 
-// ---------- Texture channels: RGBA (blend by alpha) or RGB (ignore alpha) ----------
-// The textured overlay's alpha holds per-face confidence (glTF alphaMode BLEND,
-// which three.js loads as transparent). RGB draws the same textures opaque,
-// showing only their colour channels. Each material's own alpha settings are
-// kept so RGBA restores exactly what the .glb asked for.
-let textureMode = "rgba";
+// ---------- Texture confidence labels ----------
+// The texture overlay stores two categorical confidence values in alpha: 255
+// is high confidence and 200 is lower confidence.  For inspection, turn that
+// into an ordinary colour map instead of making lower-confidence texels partly
+// transparent: green = 255, orange = 200, and the opaque base mesh = red.
+let textureMode = "texture";
 try {
-  if (localStorage.getItem("psm-texture-mode") === "rgb") textureMode = "rgb";
+  if (localStorage.getItem("psm-confidence-labels") === "on") textureMode = "labels";
 } catch {}
 function renderTextureToggle() {
   const input = $("textureModeInput");
-  input.checked = textureMode === "rgba";
+  input.checked = textureMode === "labels";
   $("textureModeState").textContent = input.disabled ? "N/A" : input.checked ? "ON" : "OFF";
 }
 renderTextureToggle();
 
 function modelMaterials(obj) {
-  const out = [];
+  const out = new Set();
   obj.traverse((o) => {
     const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
-    out.push(...mats);
+    mats.forEach((m) => out.add(m));
   });
-  return out;
+  return [...out];
 }
-// Returns whether any material uses alpha, i.e. whether the toggle changes anything.
-function rememberAlpha(obj) {
-  let usesAlpha = false;
-  for (const m of modelMaterials(obj)) {
-    m.userData.alpha = { transparent: m.transparent, alphaTest: m.alphaTest, depthWrite: m.depthWrite };
-    if (m.transparent || m.alphaTest > 0) usesAlpha = true;
+function confidenceLabelTexture(map, { singleSurface = false } = {}) {
+  const image = map.image;
+  if (!image?.width || !image?.height) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  try {
+    ctx.drawImage(image, 0, 0);
+  } catch {
+    return null;
   }
-  return usesAlpha;
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const alpha = pixels.data[i + 3];
+    if (alpha === 255) {
+      pixels.data.set([46, 204, 113, 255], i); // high confidence: green
+    } else if (alpha === 200) {
+      pixels.data.set([243, 156, 18, 255], i); // lower confidence: orange
+    } else {
+      // Older exports expose their red base mesh here. Newer, single-surface
+      // exports put the red label directly in this texture instead.
+      pixels.data.set(singleSurface ? [231, 76, 60, 255] : [0, 0, 0, 0], i);
+    }
+  }
+  ctx.putImageData(pixels, 0, 0);
+  const labels = new THREE.CanvasTexture(canvas);
+  labels.colorSpace = map.colorSpace;
+  labels.flipY = map.flipY;
+  return labels;
+}
+
+// Returns whether the model contains the transparent confidence overlay.
+function prepareConfidenceLabels(obj) {
+  let hasConfidence = false;
+  obj.traverse((o) => {
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    // export_mesh names the terrain node "terrain". It has no confidence
+    // overlay, so leave it in its normal material rather than colouring it red.
+    const ground = o.name === "terrain";
+    for (const m of mats) {
+      const singleSurface = m.name === "texture_confidence";
+      const overlay = (m.transparent || singleSurface) && m.map;
+      const labelMap = overlay ? confidenceLabelTexture(m.map, { singleSurface }) : null;
+      m.userData.confidence = {
+        overlay,
+        ground,
+        singleSurface,
+        labelMap,
+        map: m.map,
+        color: m.color?.clone(),
+        transparent: m.transparent,
+        alphaTest: m.alphaTest,
+        depthWrite: m.depthWrite,
+      };
+      hasConfidence ||= Boolean(labelMap);
+    }
+  });
+  return hasConfidence;
 }
 function applyTextureMode() {
   if (!model) return;
-  const rgb = textureMode === "rgb";
   for (const m of modelMaterials(model)) {
-    const a = m.userData.alpha;
-    if (!a) continue;
-    m.transparent = rgb ? false : a.transparent;
-    m.alphaTest = rgb ? 0 : a.alphaTest;
-    m.depthWrite = rgb ? true : a.depthWrite;
-    m.needsUpdate = true; // transparency and alphaTest are compiled into the shader
+    const c = m.userData.confidence;
+    if (!c) continue;
+    if (textureMode === "labels") {
+      if (c.overlay && c.labelMap) {
+        m.map = c.labelMap;
+        m.color?.set(0xffffff);
+        m.transparent = false;
+        m.alphaTest = c.singleSurface ? 0 : 0.5;
+        m.depthWrite = true;
+      } else if (!c.ground) {
+        m.map = null;
+        m.color?.set(0xe74c3c); // untextured base mesh: red
+        m.transparent = false;
+        m.alphaTest = 0;
+        m.depthWrite = true;
+      } else {
+        // Ground has no confidence labels; keep its aerial or plain material.
+        m.map = c.map;
+        m.color?.copy(c.color);
+        m.transparent = c.transparent;
+        m.alphaTest = c.alphaTest;
+        m.depthWrite = c.depthWrite;
+      }
+    } else {
+      m.map = c.map;
+      m.color?.copy(c.color);
+      // Normal texture view ignores the confidence alpha channel.
+      m.transparent = false;
+      m.alphaTest = 0;
+      m.depthWrite = true;
+    }
+    m.needsUpdate = true;
   }
 }
 $("textureModeInput").addEventListener("change", (e) => {
-  textureMode = e.target.checked ? "rgba" : "rgb";
+  textureMode = e.target.checked ? "labels" : "texture";
   try {
-    localStorage.setItem("psm-texture-mode", textureMode);
+    localStorage.setItem("psm-confidence-labels", e.target.checked ? "on" : "off");
   } catch {}
   renderTextureToggle();
   applyTextureMode();
@@ -737,13 +817,13 @@ async function loadModel(job) {
         if ("metalness" in m && !m.metalnessMap) m.metalness = 0;
       }
     });
-    // Always shown once a model is up; greyed out when it has no confidence (alpha) channel.
-    const hasAlpha = rememberAlpha(model);
+    // Always shown once a model is up; greyed out when no confidence overlay is present.
+    const hasConfidence = prepareConfidenceLabels(model);
     $("textureMode").hidden = false;
-    $("textureModeInput").disabled = !hasAlpha;
-    $("textureMode").title = hasAlpha
-      ? "ON (RGBA): blend textures by their alpha (confidence) channel. OFF (RGB): ignore alpha and draw textures fully opaque."
-      : "This model has no confidence (alpha) channel, so there is nothing to toggle.";
+    $("textureModeInput").disabled = !hasConfidence;
+    $("textureMode").title = hasConfidence
+      ? "ON: high-confidence texture is green, lower-confidence texture is orange, and untextured base mesh is red. OFF: show the texture colours."
+      : "This model has no texture confidence labels, so there is nothing to toggle.";
     renderTextureToggle();
     applyTextureMode();
     scene.add(model);
@@ -1243,21 +1323,13 @@ function jobFactsHtml(job) {
   // Jobs from before these options existed don't have them.
   if ("terrain" in o) rows.push(["Terrain", o.terrain ? "On" : "Off"]);
   if ("naip" in o) rows.push(["Aerial photos", o.naip ? "NAIP ground and roofs" : "Off"]);
+  if ("lidar" in o) rows.push(["Building heights", o.lidar ? "USGS LiDAR (OpenStreetMap where it has none)" : "OpenStreetMap"]);
   if ("profile" in o) rows.push(["Profile", o.profile ? "On" : "Off"]);
   if ("evaluate_geometry" in o) rows.push(["LiDAR evaluation", o.evaluate_geometry ? "On" : "Off"]);
   if ("evaluate_texture" in o) rows.push(["Texture evaluation", o.evaluate_texture ? "On" : "Off"]);
   if (job.result?.photos != null) rows.push(["Photos", `<span class="mono">${job.result.photos}</span>`]);
   if (job.result?.aligned_photos != null)
     rows.push(["Aligned photos", `<span class="mono">${job.result.aligned_photos}</span>`]);
-  const flagged = job.result?.flagged || [];
-  if (flagged.length) {
-    const items = flagged.map((f) => {
-      const [type, id] = f.osm.split(" ");
-      const url = `https://www.openstreetmap.org/${esc(type)}/${esc(id)}`;
-      return `<div><a href="${url}" target="_blank" rel="noopener">${esc(f.osm)}</a>: ${esc(f.reason)}</div>`;
-    });
-    rows.push([`Flagged (${flagged.length})`, items.join("")]);
-  }
   if (o.delete_photos)
     rows.push([
       "Photos after the run",
@@ -2479,6 +2551,7 @@ $("go").addEventListener("click", async () => {
         device,
         terrain: $("terrain").checked,
         naip: $("naip").checked,
+        lidar: heights === "lidar",
         profile: $("profile").checked,
         evaluate_geometry: $("evaluate").checked,
         evaluate_texture: $("evaluateTexture").checked,
