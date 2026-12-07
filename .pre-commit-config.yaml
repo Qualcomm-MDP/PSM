@@ -32,14 +32,14 @@ repos:
       - id: mixed-line-ending
 
   - repo: https://github.com/JoC0de/pre-commit-prettier
-    rev: v3.10.1
+    rev: v3.10.2
     hooks:
       - id: prettier
         files: \.(ya?ml|toml)$
         args: ["--print-width=120"]
 
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.31.3
+    rev: v2.31.4
     hooks:
       - id: pyproject-fmt
 
